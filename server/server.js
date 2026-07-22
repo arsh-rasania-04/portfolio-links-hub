@@ -44,7 +44,7 @@ mongoose.connect(process.env.MONGO_URI)
 
 // Health Check
 app.get('/', (req, res) => {
-  res.send("The Link-Hub Cloud Server is officially alive! 🚀");
+  res.send("The Link-Hub Cloud Server is officially alive!");
 });
 
 // SIGNUP
