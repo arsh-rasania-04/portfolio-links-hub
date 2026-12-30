@@ -1,35 +1,25 @@
-# 🔗 LinkHub
+# LinkHub
 
-![LinkHub Banner/Screenshot](./screenshots/dashboard.png) 
+A React bookmark dashboard with an Express API and MongoDB storage. Users register, sign in, create folders and manage their own bookmarks. Each folder groups links in a single pass through the loaded list.
 
-LinkHub is a sleek, full-stack bookmarking and resource management dashboard. It allows users to securely save, categorize, and organize their most important links in a clean, modern, dark-themed interface.
+![Dashboard](screenshots/dashboard.png)
 
-## ✨ Features
+## Run locally
 
-* **Secure Authentication:** Full user registration and login system protected by JSON Web Tokens (JWT) and bcrypt password hashing.
-* **Smart Categorization:** Automatically groups links into custom, user-defined folders.
-* **Interactive UI:** Expandable/collapsible subfolders and a blurred modal for adding new resources.
-* **Bulletproof Data:** Complete CRUD (Create, Read, Update, Delete) operations, with backend middleware ensuring users can only modify their own data.
-* **Resilient Design:** Built-in "Server Offline" detection handles backend disconnections without crashing the frontend.
+Use Node.js 24 and npm. Run MongoDB locally for the API, tests and benchmark. No Atlas account is required. The React client builds independently.
 
-## 📸 Screenshots
+From server/ run npm ci. Keep any existing server/.env private. For a fresh local setup create server/.env with MONGO_URI=mongodb://127.0.0.1:27017/linkhub and JWT_SECRET set to a long random value. Generate one with openssl rand -hex 32. Run npm start. The server waits for the database and indexes before listening on port 5001.
 
-| Login Page | Add Link Modal |
-| :---: | :---: |
-| ![Dashboard](./screenshots/login.png) | ![Modal](./screenshots/adding_data.png) |
-| *Clean, grid-based layout for saved resources.* | *Sleek UI for categorizing new links.* |
+From client/ run npm ci followed by npm run dev. Open http://localhost:5173. For another origin set CLIENT_ORIGIN on the server and VITE_API_URL in client/.env to the API origin without a trailing slash. Run npm run lint and npm run build for frontend checks.
 
-## 🛠️ Tech Stack
+## API
 
-**Frontend:**
-* React.js
-* CSS/Inline Styles (Custom Dark Theme)
-* Fetch API for asynchronous requests
+POST /api/auth/register and POST /api/auth/login return a one-hour JWT. Pass it in x-auth-token for GET and POST /api/links and PUT and DELETE /api/links/:id. Each write uses the signed-in owner. PUT supports partial edits. Bookmark URLs must use HTTP or HTTPS.
 
-**Backend:**
-* Node.js & Express.js
-* MongoDB & Mongoose (Database & Modeling)
-* JSON Web Tokens (JWT) for secure route authorization
-* bcryptjs for password encryption
+## Verification
 
----
+Run npm test and npm run benchmark from server/ with a local MongoDB instance. These scripts create and remove separate randomly named test databases. They ignore MONGO_URI and use localhost only. Set TEST_MONGO_URI to mongodb://127.0.0.1:27110 if using port 27110.
+
+The 15 API cases cover two accounts, login, registration, validation, CRUD and ownership. The benchmark uses 10,000 synthetic bookmarks distributed evenly across 100 accounts. On MongoDB 7.0.14 the same user query returned 100 records before and after adding the userId index. MongoDB explain reported 10,000 documents examined before indexing and 100 afterward. This measures documents examined on synthetic data. It does not measure production latency.
+
+The browser stores the token in localStorage. Each account loads its complete list. Consider pagination and reviewing session storage before public deployment.

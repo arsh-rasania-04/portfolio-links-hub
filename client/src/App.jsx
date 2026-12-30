@@ -1,7 +1,8 @@
+import { api } from './api';
 import React, { useState, useEffect } from 'react';
 import Auth from './Auth';
 
-const ProjectCard = ({ _id, name, url, progress, color, onDelete, onEdit }) => { 
+const ProjectCard = ({ _id, name, url, color, onDelete, onEdit }) => { 
   return (
     <div style={{
       border: '1px solid #333',
@@ -59,14 +60,13 @@ function App() {
   const [isModalOpen, setIsModalOpen] = useState(false); 
   const [isServerDown, setIsServerDown] = useState(false); // NEW: Server status state
 
-  const uniqueCategories = [
-    "Saved",
-    ...new Set(
-      links
-        .map(link => link.category)
-        .filter(cat => cat && cat !== "Saved" && cat !== "learning" && cat !== "social")
-    )
-  ];
+  const folders = new Map([['Saved', []]]);
+  for (const link of links) {
+    const category = link.category || 'Saved';
+    if (!folders.has(category)) folders.set(category, []);
+    folders.get(category).push(link);
+  }
+  const uniqueCategories = [...folders.keys()];
 
   const handleLogout = () => {
     localStorage.removeItem('token');
@@ -82,7 +82,7 @@ function App() {
   const toggleFolder = (folderName) => {
     setCollapsedFolders(prev => ({
       ...prev,
-      [folderName]: !prev[folderName]
+      [folderName]: prev[folderName] !== true
     }));
   };
 
@@ -90,10 +90,10 @@ function App() {
   useEffect(() => {
     if (!token) return;
     
-    setIsServerDown(false); // Reset on attempt
+    const controller = new AbortController();
     
-    fetch('http://localhost:5001/api/links', {
-      headers: { 'x-auth-token': token }
+    fetch(`${api}/api/links`, {
+      signal: controller.signal, headers: { 'x-auth-token': token }
     })
       .then(res => {
         if (!res.ok) {
@@ -101,22 +101,24 @@ function App() {
             handleLogout();
             throw new Error("Unauthorized");
           }
+          throw new Error("Load failed");
         }
         return res.json();
       })
       .then(data => {
-        if (Array.isArray(data)) {
+        if (!controller.signal.aborted && Array.isArray(data)) {
           setLinks(data);
           setIsServerDown(false);
         }
       })
       .catch(err => {
-        console.error("Connection failed:", err);
+        if (controller.signal.aborted) return;
         // If fetch fails entirely (e.g., server offline), it triggers this catch block
         if (err.message !== "Unauthorized") {
           setIsServerDown(true);
         }
       });
+    return () => controller.abort();
   }, [token]);
 
   // ADD LINK
@@ -137,7 +139,7 @@ function App() {
     };
 
     try {
-      const response = await fetch('http://localhost:5001/api/links', {
+      const response = await fetch(`${api}/api/links`, {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -146,10 +148,11 @@ function App() {
         body: JSON.stringify(newLinkObject)
       });
       
-      if (!response.ok) throw new Error("Failed to save link");
+      if (response.status === 401) return handleLogout();
+      if (!response.ok) throw new Error((await response.json()).message);
       
       const savedLink = await response.json();
-      setLinks([...links, savedLink]); 
+      setLinks(prev => [...prev, savedLink]); 
       
       setNewName("");
       setNewUrl("");
@@ -162,7 +165,7 @@ function App() {
       }
     } catch (err) {
       console.error("Error saving link:", err);
-      alert("Failed to connect to server. Link not saved.");
+      alert(err.message);
     }
   };
 
@@ -170,12 +173,13 @@ function App() {
   const handleDelete = async (id) => {
     if (window.confirm("Delete this link permanently?")) {
       try {
-        const response = await fetch(`http://localhost:5001/api/links/${id}`, { 
+        const response = await fetch(`${api}/api/links/${id}`, { 
           method: 'DELETE',
           headers: { 'x-auth-token': token }
         });
+        if (response.status === 401) return handleLogout();
         if (response.ok) {
-          setLinks(links.filter(link => link._id !== id));
+          setLinks(prev => prev.filter(link => link._id !== id));
         } else {
           throw new Error("Failed to delete");
         }
@@ -193,7 +197,7 @@ function App() {
 
     if (updatedName && updatedUrl) {
       try {
-        const response = await fetch(`http://localhost:5001/api/links/${id}`, {
+        const response = await fetch(`${api}/api/links/${id}`, {
           method: 'PUT',
           headers: { 
             'Content-Type': 'application/json',
@@ -201,15 +205,16 @@ function App() {
           },
           body: JSON.stringify({ name: updatedName, url: updatedUrl })
         });
+        if (response.status === 401) return handleLogout();
         if (response.ok) {
           const updatedData = await response.json();
           setLinks(prevLinks => prevLinks.map(link => link._id === id ? updatedData : link));
         } else {
-          throw new Error("Update failed");
+          throw new Error((await response.json()).message);
         }
       } catch (err) {
         console.error("Update failed:", err);
-        alert("Failed to connect to server. Link not updated.");
+        alert(err.message);
       }
     }
   };
@@ -362,14 +367,8 @@ function App() {
         margin: '0 auto' 
       }}>
         {uniqueCategories.map(folderName => {
-          const folderLinks = links.filter(link => {
-            const currentCat = link.category || "Saved";
-            return currentCat === folderName;
-          });
-
-          if (folderName !== "Saved" && folderLinks.length === 0) return null;
-          
-          const isCollapsed = collapsedFolders[folderName];
+          const folderLinks = folders.get(folderName);
+          const isCollapsed = collapsedFolders[folderName] === true;
 
           return (
             <div key={folderName} style={{ 

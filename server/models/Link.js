@@ -5,7 +5,7 @@ const LinkSchema = new mongoose.Schema({
   url: { type: String, required: true },
   color: { type: String, default: '#4ade80' },
   progress: { type: Number, default: 0 },
-  category: { type: String, default: 'learning' },
+  category: { type: String, default: 'Saved' },
 
   userId: { 
   type: mongoose.Schema.Types.ObjectId, 
@@ -15,4 +15,5 @@ const LinkSchema = new mongoose.Schema({
 
 });
 
+LinkSchema.index({ userId: 1 });
 module.exports = mongoose.model('Link', LinkSchema);

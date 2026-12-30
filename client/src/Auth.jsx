@@ -1,3 +1,4 @@
+import { api } from './api';
 import React, { useState } from 'react';
 
 const Auth = ({ onAuthSuccess }) => {
@@ -22,7 +23,7 @@ const Auth = ({ onAuthSuccess }) => {
     const endpoint = isLogin ? 'login' : 'register';
     
     try {
-      const response = await fetch(`http://localhost:5001/api/auth/${endpoint}`, {
+      const response = await fetch(`${api}/api/auth/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })

@@ -1,175 +1,103 @@
-require('dotenv').config(); 
+require('dotenv').config({quiet:true});
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
-
-// Models
 const Link = require('./models/Link');
 const User = require('./models/User');
-
 const app = express();
+app.disable('x-powered-by');
+app.use(cors({origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173'}));
+app.use(express.json({limit: '16kb'}));
 
-// --- 1. ENVIRONMENT CHECK ---
-if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
-  console.error("❌ FATAL ERROR: Missing required environment variables.");
-  process.exit(1);
+function auth(req, res, next) {
+  try {
+    const {id} = jwt.verify(req.get('x-auth-token'), process.env.JWT_SECRET, {algorithms:['HS256']});
+    if (!mongoose.isObjectIdOrHexString(id)) throw new Error();
+    req.owner = id;
+  } catch {
+    return res.status(401).json({message:'Please sign in again.'});
+  }
+  next();
 }
 
-// --- 2. MIDDLEWARE ---
-app.use(cors()); 
-app.use(express.json()); 
-
-const auth = (req, res, next) => {
-  const token = req.header('x-auth-token');
-  if (!token) return res.status(401).json({ message: "No token, authorization denied" });
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded; 
-    next();
-  } catch (err) {
-    res.status(401).json({ message: "Token is not valid" });
-  }
-};
-
-// --- 3. DATABASE CONNECTION ---
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => console.log("✅ MongoDB Connected!"))
-  .catch(err => console.log("❌ Connection Error:", err));
-
-
-// --- 4. API ROUTES ---
-
-// Health Check
-app.get('/', (req, res) => {
-  res.send("The Link-Hub Cloud Server is officially alive!");
-});
-
-// SIGNUP
-app.post('/api/auth/register', async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    let user = await User.findOne({ email });
-    if (user) return res.status(400).json({ message: "User already exists" });
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-    user = new User({ email, password: hashedPassword });
-    await user.save();
-
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    res.status(201).json({ token, user: { id: user._id, email: user.email } });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server Error during registration" });
-  }
-});
-
-// LOGIN
-app.post('/api/auth/login', async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    const user = await User.findOne({ email });
-    if (!user) return res.status(400).json({ message: "Invalid Credentials" });
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(400).json({ message: "Invalid Credentials" });
-
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    res.json({ token, user: { id: user._id, email: user.email } });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server Error during login" });
-  }
-});
-
-// GET all links
-app.get('/api/links', auth, async (req, res) => {
-  try {
-    const links = await Link.find({ userId: req.user.id }); 
-    res.json(links);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server Error fetching links" });
-  }
-});
-
-// POST a new link
-app.post('/api/links', auth, async (req, res) => {
-  const { name, url, color, category } = req.body;
-
-  if (!name || !url) {
-    return res.status(400).json({ message: "Name and URL are required." });
-  }
-
-  try {
-    const newLink = new Link({
-      name,
-      url,
-      color: color || '#4ade80',
-      category: category || 'learning',
-      userId: req.user.id 
-    });
-
-    const savedLink = await newLink.save(); 
-    res.status(201).json(savedLink);
-  } catch (err) {
-    res.status(400).json({ message: "Error saving link: " + err.message });
-  }
-});
-
-// UPDATE a link
-app.put('/api/links/:id', auth, async (req, res) => {
-  const { name, url, color, category } = req.body;
-
-  try {
-    let link = await Link.findById(req.params.id);
-
-    if (!link) {
-      return res.status(404).json({ message: "Link not found in database." });
+app.get('/', (_req,res) => res.send('LinkHub is running'));
+for (const action of ['register','login']) {
+  app.post('/api/auth/'+action, async (req,res) => {
+    const {email,password} = req.body || {};
+    if (typeof email !== 'string' || typeof password !== 'string' ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.length > 254 || !password)
+      return res.status(400).json({message:'Enter a valid email and password.'});
+    // Keep the original email casing so existing accounts remain accessible.
+    const address = email.trim();
+    let user;
+    if (action === 'register') {
+      if (password.length < 6 || Buffer.byteLength(password)>72)
+        return res.status(400).json({message:'Use at least 6 characters and at most 72 bytes.'});
+      user = await User.create({email:address, password:await bcrypt.hash(password,10)});
+    } else {
+      user = await User.findOne({email:address});
+      if (!user || !await bcrypt.compare(password,user.password))
+        return res.status(401).json({message:'Invalid credentials.'});
     }
+    const token = jwt.sign({id:user.id},process.env.JWT_SECRET,{expiresIn:'1h'});
+    res.status(action==='register'?201:200).json({token,user:{id:user.id,email:user.email}});
+  });
+}
 
-    if (link.userId.toString() !== req.user.id) {
-      return res.status(401).json({ message: "Not authorized to edit this link." });
-    }
-
-    link = await Link.findByIdAndUpdate(
-      req.params.id,
-      { name, url, color, category },
-      { returnDocument: 'after', runValidators: true }
-    );
-
-    res.status(200).json(link);
-  } catch (err) {
-    res.status(400).json({ message: "Error updating link: " + err.message });
+const links = express.Router();
+app.use('/api/links',auth,links);
+links.param('id',(req,res,next,id)=>{
+  if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({message:'Invalid bookmark ID.'});
+  req.filter = {_id:id,userId:req.owner};
+  next();
+});
+function validate(req,res,next) {
+  const input=req.body || {};
+  const fields={};
+  for (const [key,max] of Object.entries({name:200,url:4096,category:100,color:7})) {
+    if (input[key]===undefined && (req.method==='PUT' || ['category','color'].includes(key))) continue;
+    if (typeof input[key]!=='string' || !input[key].trim() || input[key].trim().length>max)
+      return res.status(400).json({message:'Invalid '+key+'.'});
+    fields[key]=input[key].trim();
   }
-});
-
-// DELETE a link
-app.delete('/api/links/:id', auth, async (req, res) => {
-  try {
-    const link = await Link.findById(req.params.id);
-
-    if (!link) {
-      return res.status(404).json({ message: "Link not found in database." });
-    }
-
-    if (link.userId.toString() !== req.user.id) {
-      return res.status(401).json({ message: "Not authorized to delete this link." });
-    }
-
-    await link.deleteOne();
-    
-    res.status(200).json({ message: "Link successfully deleted from cloud." });
-  } catch (err) {
-    res.status(500).json({ message: "Error deleting link: " + err.message });
+  if (!Object.keys(fields).length || (fields.color && !/^#[0-9a-f]{6}$/i.test(fields.color)))
+    return res.status(400).json({message:'Check the bookmark fields.'});
+  if (fields.url) {
+    const url=URL.parse(fields.url);
+    if (!url || !['http:','https:'].includes(url.protocol))
+      return res.status(400).json({message:'Use an HTTP or HTTPS URL.'});
+    fields.url=url.href;
   }
+  req.fields=fields;
+  next();
+}
+links.get('/', async(req,res)=>res.json(await Link.find({userId:req.owner}).lean()));
+links.post('/',validate,async(req,res)=>{
+  res.status(201).json(await Link.create({...req.fields,userId:req.owner}));
 });
-
-
-// --- 5. START SERVER ---
-const PORT = process.env.PORT || 5001;
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+links.put('/:id',validate,async(req,res)=>{
+  const link=await Link.findOneAndUpdate(req.filter,{$set:req.fields},{returnDocument:'after',runValidators:true});
+  if (!link) return res.status(404).json({message:'Bookmark not found.'});
+  res.json(link);
 });
+links.delete('/:id',async(req,res)=>{
+  const result=await Link.deleteOne(req.filter);
+  if (!result.deletedCount) return res.status(404).json({message:'Bookmark not found.'});
+  res.json({message:'Bookmark deleted.'});
+});
+app.use((err,req,res,next)=>{
+  if (res.headersSent) return next(err);
+  if (err.code===11000) return res.status(409).json({message:'Account already exists.'});
+  if (err.status===400 || err.status===413) return res.status(err.status).json({message:'Invalid request body.'});
+  res.status(500).json({message:'Server error.'});
+});
+async function start() {
+  if (!process.env.MONGO_URI || !process.env.JWT_SECRET) throw new Error('Set MONGO_URI and JWT_SECRET.');
+  await mongoose.connect(process.env.MONGO_URI);
+  await Promise.all([User.init(),Link.init()]);
+  app.listen(process.env.PORT || 5001,()=>console.log('LinkHub ready'));
+}
+if (require.main === module) start().catch(err=>{console.error('Startup failed:',err.name);process.exit(1);});
+module.exports=app;
